@@ -1,0 +1,251 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © Superdesk
+
+//@version=6
+indicator("Superdesk RWA Gap", "Superdesk RWA Gap", format = format.percent, precision = 2, dynamic_requests = true)
+
+// ---------- Inputs
+string G_REF  = "Real price"
+string modeIn = input.string("Auto", "Compare with", options = ["Auto", "Symbol below", "Middle of the markets"], group = G_REF, tooltip = "Auto finds the US share, the ETF, the metal, the oil or the index by the chart ticker. If nothing is listed (a company before its IPO), the middle price of all markets is used.")
+string refIn  = input.symbol("NASDAQ:NVDA", "Symbol", group = G_REF)
+bool   extIn  = input.bool(true, "Use pre-market and after-hours share prices", group = G_REF)
+
+string G_MKT  = "Markets"
+bool   perpIn = input.bool(true, "Perps", group = G_MKT)
+bool   tokIn  = input.bool(true, "Tokens", group = G_MKT)
+bool   usdIn  = input.bool(true, "Convert USDT prices to dollars", group = G_MKT, tooltip = "When USDT trades at 0.999, an exact copy of the share quoted in USDT would look 0.1% too expensive.")
+bool   allIn  = input.bool(false, "Draw a line for every market", group = G_MKT)
+
+string G_STAT = "Statistics"
+int    keepIn = input.int(300, "Bars in the typical gap", minval = 20, maxval = 1000, group = G_STAT, tooltip = "Only bars when the real price and the market both traded are counted.")
+float  capIn  = input.float(25, "Ignore gaps wider than, %", minval = 1, group = G_STAT, tooltip = "A wider gap usually means another asset with the same ticker, or a token worth several shares.")
+float  warnIn = input.float(1, "Alert when a gap is wider than, %", minval = 0.05, step = 0.05, group = G_STAT)
+string G_TAB  = "Table"
+int    rowsIn  = input.int(12, "Rows", minval = 3, maxval = 16, group = G_TAB)
+string placeIn = input.string("Top right", "Corner", options = ["Top right", "Top left", "Bottom right", "Bottom left"], group = G_TAB)
+
+// ---------- What is on the chart
+cutQuote(string t) =>
+    string r = str.replace_all(str.replace_all(t, ".PM", ""), ".P", "")
+    for q in array.from("USDT", "USDC", "USD1", "USD")
+        if str.endswith(r, q) and str.length(r) > str.length(q)
+            r := str.substring(r, 0, str.length(r) - str.length(q))
+            break
+    r
+
+cutTail(string s, string tail) =>
+    str.endswith(s, tail) and str.length(s) > str.length(tail) ? str.substring(s, 0, str.length(s) - str.length(tail)) : s
+
+isOneOf(string s, string list) => str.contains("," + list + ",", "," + s + ",")
+
+bool   isPerp  = str.contains(syminfo.ticker, ".P")
+bool   listed  = syminfo.type == "stock" or syminfo.type == "fund" or syminfo.type == "dr"
+string pre     = syminfo.prefix
+string bare    = listed ? syminfo.ticker : cutQuote(syminfo.ticker)
+bool   named   = isOneOf(bare, "GOLD,XAU,XAUT,PAXG,SILVER,XAG,SPCX")
+string token   = listed or named ? bare :
+     pre == "KRAKEN" or pre == "PIONEX" ? cutTail(bare, "X") :
+     isPerp or pre == "POLONIEX" or pre == "HTX" ? bare :
+     str.endswith(bare, "ON") ? cutTail(bare, "ON") :
+     (pre == "BINANCE" or pre == "BINGX") and str.endswith(bare, "B") ? cutTail(bare, "B") :
+     cutTail(bare, "X")
+
+// One name for every spelling of the same asset.
+string root = isOneOf(token, "GOLD,XAU,XAUT,PAXG,GC1!,MGC1!") ? "GOLD" :
+     isOneOf(token, "SILVER,XAG,SI1!") ? "SILVER" :
+     isOneOf(token, "CL,WTI,USOIL,CL1!") ? "WTI" :
+     isOneOf(token, "BRENTOIL,BZ,UKOIL,BRN1!") ? "BRENT" :
+     isOneOf(token, "NATGAS,NG1!") ? "NATGAS" :
+     isOneOf(token, "COPPER,HG1!") ? "COPPER" :
+     token == "SP500" or token == "SPX" and syminfo.type == "index" ? "SP500" :
+     isOneOf(token, "XYZ100,NAS100,NDX") ? "NAS100" :
+     isOneOf(token, "SMSN,SAMSUNG,005930") ? "SAMSUNG" :
+     isOneOf(token, "SKHX,000660") ? "SKHYNIX" : token
+
+string NONE   = "NONE:NONE"
+bool   isUS   = not isOneOf(root, "GOLD,SILVER,WTI,BRENT,NATGAS,COPPER,PLATINUM,PALLADIUM,SP500,NAS100,SAMSUNG,SKHYNIX,EUR,GBP,JPY,JP225")
+string realOf = switch root
+    "GOLD"      => "OANDA:XAUUSD"
+    "SILVER"    => "OANDA:XAGUSD"
+    "WTI"       => "TVC:USOIL"
+    "BRENT"     => "TVC:UKOIL"
+    "NATGAS"    => "NYMEX:NG1!"
+    "COPPER"    => "COMEX:HG1!"
+    "PLATINUM"  => "TVC:PLATINUM"
+    "PALLADIUM" => "TVC:PALLADIUM"
+    "SP500"     => "SP:SPX"
+    "NAS100"    => "NASDAQ:NDX"
+    "SAMSUNG"   => "KRX:005930"
+    "SKHYNIX"   => "KRX:000660"
+    "EUR"       => "FX_IDC:EURUSD"
+    "GBP"       => "FX_IDC:GBPUSD"
+    "JPY"       => "FX_IDC:USDJPY"
+    "JP225"     => "TVC:NI225"
+    => NONE
+
+// The same asset has different names on different exchanges.
+string nXyz = root == "WTI" ? "CL" : root == "BRENT" ? "BRENTOIL" : root == "NAS100" ? "XYZ100" : root == "SAMSUNG" ? "SMSN" : root == "SKHYNIX" ? "SKHX" : root
+string nCex = root == "GOLD" ? "XAU" : root == "SILVER" ? "XAG" : root == "WTI" ? "CL" : root == "BRENT" ? "BZ" : root
+string nLit = root == "GOLD" ? "XAU" : root == "SILVER" ? "XAG" : root == "BRENT" ? "BRENTOIL" : root
+string nKrk = isUS ? root + "X" : root == "BRENT" ? "BRENTOIL" : nCex
+
+// ---------- The real price
+string sess = extIn ? session.extended : session.regular
+string own  = listed ? pre : "NASDAQ"
+read(string sym, string cur) =>
+    request.security(sym, timeframe.period, [close, time], ignore_invalid_symbol = true, currency = cur)
+
+bool   auto  = modeIn == "Auto"
+bool   pick  = modeIn == "Symbol below"
+string first = pick ? refIn : not auto ? NONE : isUS ? ticker.new(own, root, sess) : realOf
+bool   more  = auto and isUS and not listed
+[r1, t1] = read(first, root == "SAMSUNG" or root == "SKHYNIX" ? currency.USD : currency.NONE)
+[r2, t2] = read(more ? ticker.new("NYSE", root, sess) : NONE, currency.NONE)
+[r3, t3] = read(more ? ticker.new("AMEX", root, sess) : NONE, currency.NONE)
+[r4, t4] = read(more ? ticker.new("CBOE", root, sess) : NONE, currency.NONE)
+float listedPx = nz(r1, nz(r2, nz(r3, r4)))
+int   listedT  = not na(r1) ? t1 : not na(r2) ? t2 : not na(r3) ? t3 : t4
+[uP, uT] = read("KRAKEN:USDTUSD", currency.NONE)
+float usdt = usdIn ? nz(uP, 1) : 1
+
+// ---------- Markets
+type Market
+    string name
+    string sym
+    bool   perp
+    bool   inUsdt
+    array<float> seen
+    float  price
+    float  gap
+
+method add(array<Market> list, string name, string sym, bool perp, bool inUsdt) =>
+    list.push(Market.new(name, sym, perp, inUsdt, array.new<float>(), na, na))
+
+var array<Market> mk = array.new<Market>()
+if barstate.isfirst
+    bool gold = root == "GOLD"
+    mk.add("trade.xyz perp", "HIP3XYZ:" + nXyz + "USDC.P", true, false)
+    mk.add("Lighter perp", "LIGHTER:" + nLit + "USDC.P", true, false)
+    mk.add("Binance perp", "BINANCE:" + nCex + "USDT.P", true, true)
+    mk.add("OKX perp", "OKX:" + nCex + "USDT.P", true, true)
+    mk.add("Bybit perp", "BYBIT:" + nCex + "USDT.P", true, true)
+    mk.add("Bitget perp", "BITGET:" + nCex + "USDT.P", true, true)
+    mk.add("Gate perp", "GATE:" + nCex + "USDT.P", true, true)
+    mk.add("Coinbase perp", "COINBASE:" + nXyz + "USDC.P", true, false)
+    mk.add("Backpack perp", "BACKPACK:" + nCex + "USD.P", true, false)
+    mk.add("Kraken perp", "KRAKEN:" + nKrk + "USD.PM", true, false)
+    mk.add(gold ? "XAUT, Bybit" : "xStocks, Kraken", gold ? "BYBIT:XAUTUSDT" : isUS ? "KRAKEN:" + root + "XUSD" : NONE, false, gold)
+    mk.add(gold ? "XAUT, OKX" : "xStocks, Bybit", gold ? "OKX:XAUTUSDT" : isUS ? "BYBIT:" + root + "XUSDT" : NONE, false, true)
+    mk.add(gold ? "PAXG, Binance" : "Ondo, Gate", gold ? "BINANCE:PAXGUSDT" : isUS ? "GATE:" + root + "ONUSDT" : NONE, false, true)
+    mk.add(gold ? "PAXG, Kraken" : "Ondo, MEXC", gold ? "KRAKEN:PAXGUSD" : isUS ? "MEXC:" + root + "ONUSDT" : NONE, false, not gold)
+    mk.add("bStocks, Binance", isUS ? "BINANCE:" + root + "BUSDT" : NONE, false, true)
+    mk.add("xStocks, Hyperliquid", isUS ? "HYPERLIQUID:" + root + "XUSDC" : NONE, false, false)
+
+// ---------- Is each price from this bar?
+int  barMs = timeframe.in_seconds() * 1000
+bool tfOk  = timeframe.isintraday and timeframe.in_seconds() <= 1800
+fresh(int t) => not na(t) and time - t < barMs
+
+array<float> live = array.new<float>()
+for m in mk
+    [p, t] = request.security(m.sym, timeframe.period, [close, time], ignore_invalid_symbol = true)
+    bool on = m.perp ? perpIn : tokIn
+    m.price := on and fresh(t) and p > 0 ? p * (m.inUsdt ? usdt : 1) : na
+    if not na(m.price)
+        live.push(m.price)
+
+bool  hasReal = not na(listedPx)
+float middle  = live.size() > 1 ? live.median() : na
+float real    = hasReal ? listedPx : middle
+bool  isOpen  = hasReal ? fresh(listedT) : not na(middle)
+
+array<float> gaps = array.new<float>()
+float hereGap = na
+string here = pre + ":" + syminfo.ticker
+for m in mk
+    float g = real > 0 ? (m.price / real - 1) * 100 : na
+    m.gap := math.abs(g) > capIn ? na : g
+    if not na(m.gap)
+        gaps.push(m.gap)
+        if barstate.isconfirmed and isOpen and tfOk
+            m.seen.push(math.abs(m.gap))
+            if m.seen.size() > keepIn
+                m.seen.shift()
+    if m.sym == here
+        hereGap := m.gap
+
+// ---------- Drawing
+float hi  = gaps.size() > 0 ? gaps.max() : na
+float lo  = gaps.size() > 0 ? gaps.min() : na
+float mid = gaps.size() > 0 ? gaps.median() : na
+at(int i) => allIn ? mk.get(i).gap : na
+lineShow = allIn ? display.pane + display.data_window : display.none
+
+bgcolor(isOpen ? na : color.new(color.gray, 88), title = "Real market closed")
+pHi = plot(hi, "Highest gap", color.new(#8A9BB5, 65), 1, plot.style_linebr)
+pLo = plot(lo, "Lowest gap", color.new(#8A9BB5, 65), 1, plot.style_linebr)
+fill(pHi, pLo, color.new(#8A9BB5, 80), "All markets, from lowest to highest")
+plot(at(0), "trade.xyz perp", #1FAE8A, 1, plot.style_linebr, display = lineShow)
+plot(at(1), "Lighter perp", #5B8DEF, 1, plot.style_linebr, display = lineShow)
+plot(at(2), "Binance perp", #F0B90B, 1, plot.style_linebr, display = lineShow)
+plot(at(3), "OKX perp", #7D8794, 1, plot.style_linebr, display = lineShow)
+plot(at(4), "Bybit perp", #F28C28, 1, plot.style_linebr, display = lineShow)
+plot(at(5), "Bitget perp", #22B8CF, 1, plot.style_linebr, display = lineShow)
+plot(at(6), "Gate perp", #3F6FD8, 1, plot.style_linebr, display = lineShow)
+plot(at(7), "Coinbase perp", #2F6BFF, 1, plot.style_linebr, display = lineShow)
+plot(at(8), "Backpack perp", #E2674A, 1, plot.style_linebr, display = lineShow)
+plot(at(9), "Kraken perp", #7C6CF2, 1, plot.style_linebr, display = lineShow)
+plot(at(10), "Token 1", #A78BFA, 1, plot.style_linebr, display = lineShow)
+plot(at(11), "Token 2", #C084FC, 1, plot.style_linebr, display = lineShow)
+plot(at(12), "Token 3", #94A3B8, 1, plot.style_linebr, display = lineShow)
+plot(at(13), "Token 4", #64748B, 1, plot.style_linebr, display = lineShow)
+plot(at(14), "Token 5", #EAB308, 1, plot.style_linebr, display = lineShow)
+plot(at(15), "Token 6", #2DD4BF, 1, plot.style_linebr, display = lineShow)
+plot(mid, "Middle gap", #1FAE8A, 2, plot.style_linebr)
+plot(hereGap, "The market on this chart", #E2674A, 2, plot.style_linebr)
+hline(0, "Real price", color.new(color.gray, 20), hline.style_solid)
+
+// ---------- Table
+var table board = table.new(placeIn == "Top left" ? position.top_left : placeIn == "Bottom left" ? position.bottom_left : placeIn == "Bottom right" ? position.bottom_right : position.top_right, 5, 19, bgcolor = color.new(#0E1116, 8), border_width = 0, force_overlay = true)
+put(int c, int r, string s, color col = #C9D1D9) =>
+    board.cell(c, r, s, text_color = col, text_size = size.small, text_halign = c == 0 ? text.align_left : text.align_right)
+pct(float v, bool signed) =>
+    na(v) ? "-" : str.tostring(v, signed ? "+0.00;-0.00" : "0.00") + "%"
+
+if barstate.islast
+    board.clear(0, 0, 4, 18)
+    if not tfOk
+        put(0, 0, "Use a chart of 30 minutes or lower")
+    else if live.size() == 0 and mk.size() > 0 and na(real)
+        put(0, 0, "No RWA markets found for " + root)
+    else
+        put(0, 0, root)
+        put(1, 0, "Price")
+        put(2, 0, "Gap now")
+        put(3, 0, "Typical")
+        put(4, 0, "Bars")
+        put(0, 1, hasReal ? "Real price" : "Middle of the markets", #FFFFFF)
+        put(1, 1, na(real) ? "-" : str.tostring(real, "#,##0.00##"), #FFFFFF)
+        // The market that stays nearest to the real price comes first. Fewer than 20 bars: at the end.
+        array<float> key = array.new<float>()
+        for m in mk
+            key.push(m.seen.size() >= 20 ? m.seen.median() : na(m.gap) ? 1e9 : 1e6)
+        array<int> order = key.sort_indices()
+        int row = 2
+        for k in order
+            Market m = mk.get(k)
+            if row < rowsIn + 2 and (m.seen.size() > 0 or not na(m.gap))
+                color c = m.sym == here ? #F2A08E : #C9D1D9
+                put(0, row, m.name, c)
+                put(1, row, na(m.price) ? "-" : str.tostring(m.price, "#,##0.00##"), c)
+                put(2, row, pct(m.gap, true), c)
+                put(3, row, pct(m.seen.size() > 0 ? m.seen.median() : na, false), c)
+                put(4, row, str.tostring(m.seen.size()), c)
+                row += 1
+        put(0, row, na(real) ? "Fewer than 2 markets trade now: nothing to compare with" : not hasReal ? "No listed price: gap to the middle" : isOpen ? "Real market open" : "Closed: gap to the last price", color.gray)
+
+// ---------- Alerts
+float widest  = gaps.size() > 0 ? math.max(math.abs(hi), math.abs(lo)) : 0
+bool  crossed = ta.crossover(widest, warnIn)
+alertcondition(tfOk and crossed, "Gap is wide", "{{ticker}}: an RWA market moved away from the real price")
+alertcondition(tfOk and isOpen and crossed, "Gap is wide, real market open", "{{ticker}}: an RWA market moved away from the real price while the real market trades")
