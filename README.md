@@ -17,6 +17,8 @@ Free. The code is open. You need only a TradingView account.
 [What you see](#what-you-see) · [What it covers](#what-it-covers) · [Install](#install) · [Can you trade the gap?](#can-you-trade-the-gap) · [Limits](#limits) · [Русский](README.ru.md) · [Superdesk](https://superdesk.one/?utm_source=github&utm_medium=readme&utm_campaign=rwa-gap)
 
 <a href="https://www.saashub.com/superdesk-one?utm_source=badge&utm_campaign=badge&utm_content=superdesk-one&badge_variant=color&badge_kind=approved" target="_blank"><img src="https://cdn-b.saashub.com/img/badges/approved-color.png?v=1" alt="Superdesk.one badge" width="150" style="max-width: 150px;"/></a>
+[![Measured by Faceabot](https://faceabot.com/badge/one.superdesk/superdesk-mcp.svg)](https://faceabot.com/tools/one.superdesk/superdesk-mcp)
+[![contextdog status](https://contextdog.com/badge/one.superdesk/superdesk-mcp.svg)](https://contextdog.com/s/one.superdesk/superdesk-mcp)
 
 </div>
 
