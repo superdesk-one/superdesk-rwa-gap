@@ -16,6 +16,8 @@
 
 [Что видно](#что-видно) · [Как поставить](#как-поставить) · [Можно ли заработать на разрыве](#можно-ли-заработать-на-разрыве) · [English](README.md) · [Superdesk](https://superdesk.one/ru/?utm_source=github&utm_medium=readme&utm_campaign=rwa-gap)
 
+<a href="https://www.saashub.com/superdesk-one?utm_source=badge&utm_campaign=badge&utm_content=superdesk-one&badge_variant=color&badge_kind=approved" target="_blank"><img src="https://cdn-b.saashub.com/img/badges/approved-color.png?v=1" alt="Superdesk.one badge" width="150" style="max-width: 150px;"/></a>
+
 </div>
 
 ## Что видно
